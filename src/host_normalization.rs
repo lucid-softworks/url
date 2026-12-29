@@ -68,11 +68,9 @@ pub(crate) fn push_normalized_special_host(
         return Ok(UrlHostType::Default);
     }
 
-    let normalized = if input.is_ascii() || contains_percent || ends_in_number {
-        legacy::normalize_special_host(input).map_err(|()| Error::TypeError)?
-    } else {
-        idna::domain_to_ascii(input).map_err(|()| Error::TypeError)?
-    };
+    // Mapping can produce forbidden code points (U+FF20 becomes '@') or an IPv4 address, so the
+    // result needs the checks that the general host parser makes after ToASCII.
+    let normalized = legacy::normalize_special_host(input).map_err(|()| Error::TypeError)?;
     output.push_str(&normalized);
     if normalized.starts_with('[') {
         Ok(UrlHostType::Ipv6)
@@ -172,6 +170,9 @@ fn parse_ipv4_address(input: &str) -> Option<u32> {
             };
         parts[count] = if digits.is_empty() {
             0
+        } else if digits.starts_with('+') {
+            // `from_str_radix` accepts a sign, an IPv4 number does not.
+            return None;
         } else {
             u64::from_str_radix(digits, radix).ok()?
         };
