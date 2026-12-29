@@ -4,7 +4,7 @@ use crate::percent_encoding::{EncodeSet, push_encoded_runs};
 use crate::{
     BYTE_FRAGMENT, BYTE_SPECIAL_QUERY, BYTE_USERINFO, Error, FLAG_HOSTNAME, FLAG_PASSWORD, Result,
     SpecialScheme, UrlAggregator, UrlComponents, UrlHostType, get_max_input_length, legacy,
-    push_normalized_path, split_host_port, split_path_query_fragment,
+    parse_port, push_normalized_path, split_host_port, split_path_query_fragment,
 };
 
 impl UrlAggregator {
@@ -43,15 +43,15 @@ impl UrlAggregator {
                 &authority[offset.saturating_add(1)..],
             )
         });
-        if host_port.is_empty() && !is_file {
-            return Err(Error::TypeError);
-        }
 
         let (host_input, port_input) = split_host_port(host_port)?;
         if is_file && port_input.is_some() {
             return Err(Error::TypeError);
         }
-        if is_file && !host_input.is_empty() {
+        if host_input.is_empty() && !is_file {
+            return Err(Error::TypeError);
+        }
+        if is_file && !authority.is_empty() {
             return legacy::Url::parse(input)
                 .map_err(|()| Error::TypeError)
                 .and_then(|record| Self::from_record(&record));
@@ -95,7 +95,7 @@ impl UrlAggregator {
 
         let mut port = UrlComponents::OMITTED;
         if let Some(port_input) = port_input {
-            let parsed_port = port_input.parse::<u16>().map_err(|_| Error::TypeError)?;
+            let parsed_port = parse_port(port_input).ok_or(Error::TypeError)?;
             let default_port = scheme.default_port();
             if parsed_port != default_port {
                 buffer.push(':');

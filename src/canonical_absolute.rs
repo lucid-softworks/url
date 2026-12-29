@@ -1,7 +1,7 @@
 //! Canonical special URLs with credentials or ports.
 use crate::{
     Error, FLAG_HOSTNAME, FLAG_PASSWORD, Result, UrlAggregator, UrlComponents, UrlHostType,
-    canonical_ipv4, canonical_path, fragment_byte_is_canonical, host_byte_is_canonical,
+    canonical_ipv4, canonical_path, fragment_byte_is_canonical, host_byte_is_canonical, parse_port,
     special_query_byte_is_canonical, userinfo_byte_is_canonical,
 };
 
@@ -51,7 +51,8 @@ impl UrlAggregator {
         let userinfo_end = at.map(|offset| authority_start + offset);
         let host_start = userinfo_end.map_or(authority_start, |end| end + 1);
         if host_start == suffix_start {
-            return Some(Err(Error::TypeError));
+            // A backslash before the '@' ends the authority earlier than this scan does.
+            return None;
         }
         if userinfo_end.is_some_and(|end| {
             end == authority_start || bytes.get(end.wrapping_sub(1)) == Some(&b':')
@@ -112,9 +113,7 @@ impl UrlAggregator {
 
         let port = if port_colon.is_some() {
             let port_input = &input[host_end + 1..suffix_start];
-            let Ok(port) = port_input.parse::<u16>() else {
-                return None;
-            };
+            let port = parse_port(port_input)?;
             if port == default_port || (port_input.len() > 1 && port_input.starts_with('0')) {
                 return None;
             }

@@ -122,3 +122,77 @@ macro_rules! setter_regressions {
 }
 setter_regressions!(url_setters_preserve_tail, Url);
 setter_regressions!(aggregator_setters_preserve_tail, UrlAggregator);
+
+#[test]
+fn hosts_are_validated_after_idna_mapping() {
+    for input in [
+        "http://a\u{ff20}b/",
+        "http://a\u{ff0f}b/",
+        "http://a\u{ff1a}80/",
+        "http://a\u{ff05}b/",
+        "http://a\u{ff03}b/",
+        "http://a\u{ff1f}b/",
+        "http://a\u{ff3c}b/",
+        "http://\u{ff3b}a/",
+        "https://a\u{2a74}b/",
+        "https://a\u{3000}b/",
+        "https://a b\u{e9}/",
+        "https://a^b\u{e9}/",
+        "http://\u{ff11}.\u{ff12}.\u{ff13}.\u{ff14}.\u{ff15}/",
+    ] {
+        assert!(Url::parse(input).is_err(), "{input}");
+        assert!(UrlAggregator::parse(input).is_err(), "{input}");
+        assert!(!can_parse(input, None), "{input}");
+    }
+    for (input, expected) in [
+        (
+            "http://\u{ff11}.\u{ff12}.\u{ff13}.\u{ff14}/",
+            "http://1.2.3.4/",
+        ),
+        ("http://\u{ff11}\u{ff12}\u{ff17}/", "http://0.0.0.127/"),
+        (
+            "https://b\u{fc}cher.example/",
+            "https://xn--bcher-kva.example/",
+        ),
+    ] {
+        assert_eq!(UrlAggregator::parse(input).unwrap().get_href(), expected);
+        assert!(can_parse(input, None), "{input}");
+    }
+}
+
+#[test]
+fn direct_paths_agree_with_the_general_parser() {
+    for input in [
+        "http://a:+1/",
+        "https://[::1]:+1/",
+        "foo://a:+80/",
+        "http://1.+1.2/",
+        "ws://u@:/",
+        "ws://u@:80/",
+        "http://:80/",
+        "file://u@/x",
+        "file://:",
+        "git://user@/",
+        "git://u:p@/",
+    ] {
+        assert!(Url::parse(input).is_err(), "{input}");
+        assert!(UrlAggregator::parse(input).is_err(), "{input}");
+        assert!(!can_parse(input, None), "{input}");
+    }
+    for (input, expected) in [
+        ("foo://a:0080/", "foo://a:80/"),
+        ("mailto:a ?#f", "mailto:a%20?#f"),
+        ("mailto:a  ?q", "mailto:a %20?q"),
+        ("mailto:a #f", "mailto:a%20#f"),
+        ("mailto:a\tb", "mailto:ab"),
+        ("http:\\\\a\tb/x", "http://ab/x"),
+        ("http://EXAMPLE.com\\x@y", "http://example.com/x@y"),
+        ("http://a\\@", "http://a/@"),
+        ("http://[::1]\n", "http://[::1]/"),
+    ] {
+        let url = UrlAggregator::parse(input).unwrap();
+        assert_eq!(url.get_href(), expected, "{input}");
+        assert_eq!(UrlAggregator::parse(expected).unwrap(), url, "{input}");
+        assert!(can_parse(input, None), "{input}");
+    }
+}
