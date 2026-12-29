@@ -26,7 +26,7 @@ pub(crate) fn try_can_parse_clean_http(input: &str) -> Option<bool> {
             .position(|&byte| byte == b']')
             .map(|offset| authority_start + 1 + offset)?;
         if legacy::parse_ipv6(&input[authority_start + 1..closing]).is_err() {
-            return Some(false);
+            return None;
         }
         let mut cursor = closing + 1;
         if bytes.get(cursor) == Some(&b':') {
@@ -36,7 +36,7 @@ pub(crate) fn try_can_parse_clean_http(input: &str) -> Option<bool> {
             while cursor < bytes.len() && !matches!(bytes[cursor], b'/' | b'?' | b'#') {
                 let byte = bytes[cursor];
                 if !byte.is_ascii_digit() {
-                    return Some(false);
+                    return None;
                 }
                 port = port
                     .checked_mul(10)
@@ -51,7 +51,8 @@ pub(crate) fn try_can_parse_clean_http(input: &str) -> Option<bool> {
                 return None;
             }
         } else if !matches!(bytes.get(cursor), None | Some(b'/' | b'?' | b'#')) {
-            return Some(false);
+            // Trailing whitespace, a tab, a backslash or userinfo can still make this valid.
+            return None;
         }
         return Some(true);
     }
