@@ -277,7 +277,7 @@ fn try_can_parse_clean_non_special(input: &str) -> Option<bool> {
     let host_and_port = &bytes[host_start..authority_end];
     let port_colon = host_and_port.iter().rposition(|&byte| byte == b':');
     let host_end = port_colon.map_or(authority_end, |offset| host_start + offset);
-    if port_colon.is_some() && host_end == host_start {
+    if (port_colon.is_some() || at.is_some()) && host_end == host_start {
         return None;
     }
     if bytes[host_start..host_end]
@@ -286,7 +286,7 @@ fn try_can_parse_clean_non_special(input: &str) -> Option<bool> {
     {
         return None;
     }
-    if port_colon.is_some() && input[host_end + 1..authority_end].parse::<u16>().is_err() {
+    if port_colon.is_some() && parse_port(&input[host_end + 1..authority_end]).is_none() {
         return None;
     }
     Some(true)
@@ -512,7 +512,7 @@ impl UrlAggregator {
         }
         let port_colon = host_and_port.iter().rposition(|&byte| byte == b':');
         let host_end = port_colon.map_or(authority_end, |offset| host_start + offset);
-        if port_colon.is_some() && host_end == host_start {
+        if (port_colon.is_some() || at.is_some()) && host_end == host_start {
             return None;
         }
         if bytes[host_start..host_end]
@@ -522,10 +522,12 @@ impl UrlAggregator {
             return None;
         }
         let port = if port_colon.is_some() {
-            let Ok(port) = input[host_end + 1..authority_end].parse::<u16>() else {
+            let port_input = &input[host_end + 1..authority_end];
+            // This path keeps the input as it is, so leave non-canonical digits to the general parser.
+            if port_input.len() > 1 && port_input.starts_with('0') {
                 return None;
-            };
-            u32::from(port)
+            }
+            u32::from(parse_port(port_input)?)
         } else {
             UrlComponents::OMITTED
         };
@@ -667,6 +669,11 @@ impl UrlAggregator {
         let pathname_start = buffer.len() as u32;
         for character in path.chars() {
             push_encoded(&mut buffer, character, EncodeSet::C0);
+        }
+        // A space before the query or fragment would be trimmed once they are cleared.
+        if path.ends_with(' ') && (query.is_some() || fragment.is_some()) {
+            buffer.pop();
+            buffer.push_str("%20");
         }
         let mut search_start = UrlComponents::OMITTED;
         if let Some(query) = query {
@@ -1488,10 +1495,16 @@ fn push_normalized_path(output: &mut String, path: &str, is_file: bool) -> Resul
     Ok(())
 }
 
+/// Parse a port made of ASCII digits only. `u16::from_str` alone also accepts a leading `+`.
+fn parse_port(input: &str) -> Option<u16> {
+    if !input.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    input.parse().ok()
+}
+
 fn parse_port_number(input: &str) -> u32 {
-    input
-        .parse::<u16>()
-        .map_or(UrlComponents::OMITTED, u32::from)
+    parse_port(input).map_or(UrlComponents::OMITTED, u32::from)
 }
 
 fn setter_already_matches(url: &legacy::Url, property: &str, input: &str) -> bool {
@@ -1529,6 +1542,9 @@ fn normalization_hint(input: &str) -> Option<NormalizationHint> {
     let bytes = input.as_bytes();
     if bytes.first().is_some_and(|byte| *byte <= b' ')
         || bytes.last().is_some_and(|byte| *byte <= b' ')
+        || bytes
+            .iter()
+            .any(|byte| matches!(byte, b'\t' | b'\n' | b'\r'))
     {
         return None;
     }
@@ -1616,7 +1632,7 @@ fn normalization_hint(input: &str) -> Option<NormalizationHint> {
     };
     let authority_end = bytes[authority_start..]
         .iter()
-        .position(|&byte| matches!(byte, b'/' | b'?' | b'#'))
+        .position(|&byte| matches!(byte, b'/' | b'\\' | b'?' | b'#'))
         .map_or(bytes.len(), |offset| authority_start + offset);
     for (index, &byte) in bytes[authority_start..authority_end].iter().enumerate() {
         if matches!(byte, b'\t' | b'\n' | b'\r') {
